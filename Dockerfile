@@ -20,7 +20,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-RUN apk add --no-cache tzdata \
+# pigz komprimiert die Daten-Backups parallel; ohne das Paket fällt die
+# Anwendung auf das einthreadige gzip von Python zurück.
+RUN apk add --no-cache tzdata pigz \
     && mkdir -p /config /docker/backups
 
 COPY requirements.txt ./

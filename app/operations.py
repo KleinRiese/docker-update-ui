@@ -6,7 +6,9 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tarfile
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +68,61 @@ def _point_timestamps(base: Path, container: str) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def _write_compressed_archive(
+    partial: Path,
+    source: Path,
+    filter_fn,
+    compressor: str,
+) -> None:
+    """Tar-Archiv schreiben und mit ``pigz`` auf allen Kernen komprimieren.
+
+    ``pigz`` erzeugt einen gewöhnlichen gzip-Stream: ``tar -xzf`` im
+    Rollback-Skript und das Restore in Python lesen ihn unverändert.
+    """
+    with open(partial, "wb") as output, tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            [compressor, "-9", "-c"],
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=errors,
+        )
+        try:
+            with tarfile.open(
+                fileobj=process.stdin, mode="w|", format=tarfile.PAX_FORMAT
+            ) as tar:
+                tar.add(str(source), arcname=source.name, filter=filter_fn)
+        except BaseException as exc:
+            process.kill()
+            process.wait()
+            if isinstance(exc, OSError):
+                # Die eigentliche Ursache steht meist in der Ausgabe von pigz.
+                errors.seek(0)
+                message = errors.read().decode("utf-8", "replace").strip()
+                raise OperationError(
+                    i18n.t("op.backup_failed", error=message or exc)
+                ) from exc
+            raise
+
+        # tarfile schließt nur seinen eigenen Stream, nicht die Pipe.
+        try:
+            if process.stdin and not process.stdin.closed:
+                process.stdin.close()
+        except OSError:
+            pass  # pigz ist bereits beendet, der Exit-Status unten zählt.
+
+        code = process.wait()
+        if code != 0:
+            errors.seek(0)
+            message = errors.read().decode("utf-8", "replace").strip()
+            raise OperationError(
+                i18n.t(
+                    "op.backup_compressor_failed",
+                    code=code,
+                    error=message or "-",
+                )
+            )
+
+
 def backup_data_dir(data_dir: str, archive: str, log=print) -> int:
     source = Path(data_dir)
     if not source.is_dir():
@@ -87,13 +144,24 @@ def backup_data_dir(data_dir: str, archive: str, log=print) -> int:
             log(i18n.t("op.backup_entries", count=count))
         return info
 
+    # pigz komprimiert parallel; ohne pigz bleibt es beim einthreadigen
+    # gzip von tarfile.
+    compressor = shutil.which("pigz")
+    if compressor:
+        log(i18n.t("op.backup_parallel", threads=os.cpu_count() or 1))
+
     try:
-        with tarfile.open(partial, "w:gz", format=tarfile.PAX_FORMAT) as tar:
-            tar.add(str(source), arcname=source.name, filter=_filter)
+        if compressor:
+            _write_compressed_archive(partial, source, _filter, compressor)
+        else:
+            with tarfile.open(partial, "w:gz", format=tarfile.PAX_FORMAT) as tar:
+                tar.add(str(source), arcname=source.name, filter=_filter)
         os.replace(partial, target)
-    except (OSError, tarfile.TarError) as exc:
+    except Exception as exc:
         if partial.exists():
             partial.unlink()
+        if isinstance(exc, OperationError):
+            raise
         raise OperationError(i18n.t("op.backup_failed", error=exc)) from exc
 
     size = target.stat().st_size

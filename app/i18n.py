@@ -984,6 +984,14 @@ _STRINGS: dict[str, tuple[str, str]] = {
         "Erstelle Daten-Backup: {path}",
         "Creating data backup: {path}",
     ),
+    "op.backup_parallel": (
+        "Komprimiere parallel mit pigz ({threads} Threads).",
+        "Compressing in parallel with pigz ({threads} threads).",
+    ),
+    "op.backup_compressor_failed": (
+        "Komprimierung fehlgeschlagen (pigz, Exit {code}): {error}",
+        "Compression failed (pigz, exit {code}): {error}",
+    ),
     "op.backup_entries": (
         "  ... {count} Einträge archiviert",
         "  ... {count} entries archived",

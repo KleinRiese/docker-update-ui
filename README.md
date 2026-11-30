@@ -19,7 +19,9 @@ Docker socket. It is fully bilingual: German and English.
 - **Snapshot on demand**: create a restore point (data archive, rollback image
   tag, container configuration, rollback script) without changing the image.
 - **Data backup** (`tar.gz`) taken while the container is stopped, so the archive
-  is consistent.
+  is consistent. Compression runs in parallel on all CPU cores (`pigz`); without
+  `pigz` the tool falls back to Python's single-threaded gzip. The archive stays
+  a standard `.tar.gz`, so `tar -xzf` and the restore keep working.
 - **Rollback point**: the current image is tagged as
   `<repository>:rollback-<timestamp>` before anything changes.
 - **Rollback script** (`rollback_<container>_<timestamp>.sh`) and a JSON snapshot
@@ -90,7 +92,7 @@ For a plain `docker build`:
 
 ```bash
 docker build --build-arg GIT_COMMIT="$(git rev-parse --short HEAD)" \
-  -t kleinriese/docker-update-ui:1.3.0 .
+  -t kleinriese/docker-update-ui:1.4.0 .
 ```
 
 Alternatively put `GIT_COMMIT=...` into `.env`; it is passed into the container
